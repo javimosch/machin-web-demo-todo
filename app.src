@@ -1,0 +1,111 @@
+// app.src — a reactive todo app, in machin. Real text input: the host writes the
+// <input>'s text into wasm memory and machin reads it with ptr_str (v0.57). State
+// (text, done) lives in machin; a computed "active" count; a keyed list renders the
+// todos. Each todo is keyed by id*100+done, so toggling an item re-renders just it.
+
+extern "env" {
+    fn focus_input()        // ask the host to clear + refocus the text box after add
+}
+
+var ver = 0
+var ids = []int{}
+var texts = []string{}
+var dones = []int{}
+var n = 0
+var nid = 1
+var active_sig = 0
+
+func idx_of(id) (k) {
+    k = 0 - 1
+    i := 0
+    while i < n { if ids[i] == id { k = i }  i = i + 1 }
+}
+func text_of(id) (s) {
+    s = ""
+    k := idx_of(id)
+    if k >= 0 { s = texts[k] }
+}
+
+// add_buf returns a pointer to an n+1 byte buffer; the host writes the UTF-8 text
+// (plus a trailing NUL) there, then calls add(ptr).
+export func add_buf(nbytes) (p) { p = alloc(nbytes + 1) }
+
+export func add(p) {
+    t := ptr_str(p)
+    free(p)
+    if t != "" {
+        ids = append(ids, nid)
+        texts = append(texts, t)
+        dones = append(dones, 0)
+        nid = nid + 1
+        n = n + 1
+        set(ver, get(ver) + 1)
+        focus_input()
+    }
+}
+
+export func toggle(id) {
+    k := idx_of(id)
+    if k >= 0 {
+        if dones[k] == 0 { dones[k] = 1 } else { dones[k] = 0 }
+        set(ver, get(ver) + 1)
+    }
+}
+
+export func remove(id) {
+    k := idx_of(id)
+    if k >= 0 {
+        ni := []int{}
+        nt := []string{}
+        nd := []int{}
+        i := 0
+        while i < n {
+            if i != k {
+                ni = append(ni, ids[i])
+                nt = append(nt, texts[i])
+                nd = append(nd, dones[i])
+            }
+            i = i + 1
+        }
+        ids = ni  texts = nt  dones = nd  n = n - 1
+        set(ver, get(ver) + 1)
+    }
+}
+
+// keys: id*100 + done, so a toggle changes the key and re-renders that one item.
+func keys_csv() (s) {
+    get(ver)
+    ks := []int{}
+    i := 0
+    while i < n { ks = append(ks, ids[i] * 100 + dones[i])  i = i + 1 }
+    s = csv(ks)
+}
+
+func item_html(key) (h) {
+    id := key / 100
+    done := key - id * 100
+    cls := "todo"
+    mark := "○"
+    if done == 1 { cls = "todo done"  mark = "●" }
+    h = "<span class=\"" + cls + "\" data-id=\"" + str(id) + "\">"
+    h = h + "<span class=mark data-act=\"toggle\">" + mark + "</span>"
+    h = h + "<span class=txt data-act=\"toggle\">" + text_of(id) + "</span>"
+    h = h + "<button class=del data-act=\"del\">&times;</button></span>"
+}
+
+export func start() {
+    ver = signal(0)
+    active_sig = computed(func() {
+        get(ver)
+        c := 0
+        i := 0
+        while i < n { if dones[i] == 0 { c = c + 1 }  i = i + 1 }
+        return c
+    })
+    mount("app",
+        "<h1>machin · todos</h1>" +
+        "<div class=add><input id=newtodo placeholder=\"what needs doing?\" autofocus><button id=addbtn>add</button></div>" +
+        list("list", func() { return keys_csv() }, func(key) { return item_html(key) }) +
+        "<p class=foot><b>" + slot("active", func() { return str(get(active_sig)) }) +
+        "</b> active · <b>" + slot("count", func() { get(ver)  return str(n) }) + "</b> total</p>")
+}

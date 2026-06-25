@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>machin · todos (reactive wasm + text input)</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center;
+    font: 16px/1.5 system-ui, sans-serif; color: #e6e6f0;
+    background: radial-gradient(120% 120% at 50% 0%, #101a2e 0%, #08080f 60%); }
+  .card { width: min(460px, 92vw); padding: 26px 30px 30px; border-radius: 16px;
+    background: #0f1525; border: 1px solid #233055; box-shadow: 0 20px 60px -20px #000; }
+  h1 { margin: 0 0 14px; font-size: 19px; color: #6fa8ff; }
+  .add { display: flex; gap: 8px; margin-bottom: 14px; }
+  .add input { flex: 1; padding: 10px 12px; font-size: 15px; border-radius: 9px;
+    border: 1px solid #2c3a63; background: #0b101d; color: #e6e6f0; }
+  .add button { padding: 10px 16px; font-weight: 700; cursor: pointer; border-radius: 9px;
+    border: 1px solid #3a63c8; background: #2546a0; color: #fff; }
+  #list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  #list li { list-style: none; }
+  .todo { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 9px;
+    background: #161f3a; border: 1px solid #243156; }
+  .todo .mark { cursor: pointer; color: #6fa8ff; font-size: 15px; }
+  .todo .txt { flex: 1; cursor: pointer; }
+  .todo.done .txt { text-decoration: line-through; color: #6b76a0; }
+  .todo.done .mark { color: #4ad08a; }
+  .todo .del { margin-left: auto; cursor: pointer; border: none; background: none;
+    color: #6b76a0; font-size: 18px; line-height: 1; }
+  .todo .del:hover { color: #ff7a90; }
+  .foot { margin-top: 16px; font-size: 13px; color: #8d86b8; text-align: center; }
+  .foot b { color: #cfe0ff; }
+</style>
+</head>
+<body>
+  <main class="card"><div id="app"></div></main>
+
+<script type="module">
+  let mem;
+  const dec = new TextDecoder(), enc = new TextEncoder();
+  const cstr = (p) => { const b = new Uint8Array(mem.buffer); let e = p; while (b[e]) e++; return dec.decode(b.subarray(p, e)); };
+
+  const env = {
+    dom_mount: (r, h) => { document.getElementById(cstr(r)).innerHTML = cstr(h); },
+    dom_patch: (s, v) => { const el = document.querySelector('[data-s="' + cstr(s) + '"]'); if (el) el.textContent = cstr(v); },
+    list_insert: (c, k, h) => { const li = document.createElement('li'); li.dataset.k = cstr(k); li.innerHTML = cstr(h); document.getElementById(cstr(c)).appendChild(li); },
+    list_remove: (c, k) => { const el = document.querySelector('#' + cstr(c) + ' > [data-k="' + cstr(k) + '"]'); if (el) el.remove(); },
+    list_order: (c, csv) => { const cont = document.getElementById(cstr(c)); for (const k of cstr(csv).split(',').filter(Boolean)) { const el = cont.querySelector('[data-k="' + k + '"]'); if (el) cont.appendChild(el); } },
+    focus_input: () => { const i = document.getElementById('newtodo'); if (i) { i.value = ''; i.focus(); } },
+  };
+  const wasi = { fd_write: () => 0, fd_seek: () => 0, fd_close: () => 0, fd_fdstat_get: () => 0 };
+
+  const { instance } = await WebAssembly.instantiateStreaming(fetch('./app.wasm'), { env, wasi_snapshot_preview1: wasi });
+  mem = instance.exports.memory;
+  instance.exports._initialize?.();
+  instance.exports.start();
+
+  // host → wasm string: write the input's UTF-8 into a buffer the module alloc'd.
+  const addTodo = () => {
+    const text = document.getElementById('newtodo').value.trim();
+    if (!text) return;
+    const bytes = enc.encode(text);
+    const p = Number(instance.exports.add_buf(BigInt(bytes.length)));
+    new Uint8Array(mem.buffer).set(bytes, p);   // the +1 byte stays 0 (calloc) → NUL-terminated
+    instance.exports.add(BigInt(p));
+  };
+
+  document.getElementById('app').addEventListener('click', (e) => {
+    if (e.target.id === 'addbtn') return addTodo();
+    const row = e.target.closest('[data-id]');
+    const act = e.target.dataset.act;
+    if (!row || !act) return;
+    const id = BigInt(row.dataset.id);
+    if (act === 'toggle') instance.exports.toggle(id);
+    else if (act === 'del') instance.exports.remove(id);
+  });
+  document.getElementById('app').addEventListener('keydown', (e) => {
+    if (e.target.id === 'newtodo' && e.key === 'Enter') addTodo();
+  });
+</script>
+</body>
+</html>
